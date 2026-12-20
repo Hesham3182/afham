@@ -639,7 +639,7 @@ const FIREBASE_CONFIG = {
   messagingSenderId: "244912431761",
   appId: "1:244912431761:web:1e0bc1102cc6c18d989530"
 };
-const MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+const MODELS = ['gemini-3.5-flash-lite', 'gemini-3.8-flash'];   // الأساسي lite — 3.8 بيرجع 429 كتير
 const AI = { service: null, sdk: null, lastError: '', demo: false };
 
 function demoOn() {
@@ -683,13 +683,25 @@ function parseJson(text) {
 
 function aiErrText(e) {
   const code = String((e && (e.code || e.name)) || '');
-  const msg = String((e && e.message) || e || 'خطأ غير معروف');
-  if (/timeout/i.test(code) || /انتهى وقت/.test(msg)) return 'الطلب خد وقت أطول من اللازم. جرّب تاني أو قصّر النص.';
-  if (/quota|RESOURCE_EXHAUSTED|429/i.test(code + ' ' + msg)) return 'حصة الذكاء الاصطناعي اليومية خلصت. بترجع تتجدد بعد منتصف الليل بتوقيت المحيط الهادي (حوالي ١٠ الصبح عندنا).';
-  if (/api-key|API_KEY|permission|PERMISSION|403/i.test(code + ' ' + msg)) return 'المفتاح أو الصلاحية مرفوضة من جوجل. اتأكد إن Firebase AI Logic متفعّل على مشروع focus-flow-9b522 وإن الدومين مسموح.';
-  if (/app.?check/i.test(code + ' ' + msg)) return 'App Check بيمنع الطلب. لازم يكون Unenforced على Firebase AI Logic.';
-  if (/network|Failed to fetch|offline/i.test(code + ' ' + msg)) return 'مفيش اتصال بالنت.';
-  return msg;
+  const msg = String((e && e.message) || e || '');
+  const all = code + ' ' + msg;
+  if (/OVERLOADED|overloaded|UNAVAILABLE|503|high demand|try again later/i.test(all))
+    return 'جوجل مشغول دلوقتي (الخدمة عليها ضغط عالي). جرّب تاني بعد دقيقة.';
+  if (/timeout/i.test(code) || /انتهى وقت/.test(msg))
+    return 'جوجل اتأخر في الرد أكتر من ٢٥ ثانية. جرّب تاني.';
+  if (/quota/i.test(all) && /per.?day|daily|يوم/i.test(all))
+    return 'حصة الذكاء الاصطناعي اليومية خلصت. بتتجدد بعد منتصف الليل بتوقيت المحيط الهادي (حوالي ١٠ الصبح عندنا).';
+  if (/RESOURCE_EXHAUSTED|429/i.test(all))
+    return 'جوجل مشغول دلوقتي (طلبات كتير في وقت واحد). جرّب تاني بعد دقيقة.';
+  if (/api-key|API_KEY|permission|PERMISSION|403/i.test(all))
+    return 'المفتاح أو الصلاحية مرفوضة من جوجل. اتأكد إن Firebase AI Logic متفعّل على مشروع focus-flow-9b522.';
+  if (/app.?check/i.test(all))
+    return 'App Check بيمنع الطلب. لازم يكون Unenforced على Firebase AI Logic.';
+  if (/network|Failed to fetch|offline/i.test(all))
+    return 'مفيش اتصال بالنت.';
+  if (/JSON/i.test(msg))
+    return 'رد الموديل مكانش مفهوم. جرّب تاني.';
+  return msg || 'خطأ غير معروف';
 }
 
 const SCHEMAS = {
@@ -735,22 +747,21 @@ async function aiGenerate(kind, opts) {
   if (opts.image && !opts.text) parts[0].text = parts[0].text.replace('نص الدرس:', 'نص الدرس: (مفيش نص، اقرا الصورة المرفقة وطلّع الدرس منها).');
 
   let lastErr = null;
-  for (const m of MODELS) {
+  for (let i = 0; i < MODELS.length; i++) {
+    const m = MODELS[i];
     try {
       const model = AI.sdk.getGenerativeModel(AI.service, {
         model: m,
         generationConfig: { temperature: 0.55, maxOutputTokens: 8192, responseMimeType: 'application/json' }
       });
-      const res = await withTimeout(model.generateContent(parts), 45000);
+      const res = await withTimeout(model.generateContent(parts), 25000);
       const raw = String((res && res.response && res.response.text && res.response.text()) || '');
       const json = parseJson(raw);
       if (json) { AI.lastError = ''; return { data: json, model: m }; }
       throw new Error('رد الموديل مش JSON مفهوم');
     } catch (e) {
       lastErr = e;
-      const s = String((e && e.code) || '') + ' ' + String((e && e.message) || '');
-      // لو المشكلة مش في الموديل نفسه (نت، صلاحيات، وقت) مفيش فايدة نجرب موديل تاني
-      if (!/not.?found|404|invalid_argument|400|unsupported|not supported/i.test(s)) break;
+      // أي فشل (429 / timeout / network / موديل مش موجود) → جرّب الموديل اللي بعده
     }
   }
   AI.lastError = aiErrText(lastErr);
@@ -1152,7 +1163,8 @@ async function genFor(lesson, tab, opts) {
 
   if (res.mode === 'fallback') {
     AI.lastError = res.error || 'خطأ';
-    setBanner('الذكاء الاصطناعي مش راضي يشتغل دلوقتي: <b>' + esc(res.error || '') + '</b><br>اللي شايفه ده محتوى تجربة عشان تقدر تجرّب الواجهة. جرّب تاني بعد شوية.');
+    setBanner('الذكاء الاصطناعي مش متاح دلوقتي: <b>' + esc(res.error || '') + '</b><br>اللي تحت ده محتوى تجربة عشان تقدر تشتغل. ' +
+      '<button class="link" id="bannerRetry" style="font-weight:800;margin-top:4px">جرّب تاني</button>');
     paintChip(false);
   } else if (res.mode === 'demo') {
     setBanner('انت في <b>وضع التجربة</b> — المحتوى ده مش من الذكاء الاصطناعي.');
@@ -1462,6 +1474,9 @@ function wire() {
   };
 
   // أحداث داخل النتيجة
+  $('#resBanner').addEventListener('click', e => {
+    if (e.target.closest('#bannerRetry') && S.lesson && !S.busy) genFor(S.lesson, S.tab);
+  });
   $('#resBody').addEventListener('click', e => {
     const gen = e.target.closest('[data-gen]');
     if (gen) { genFor(S.lesson, gen.dataset.gen); return; }
