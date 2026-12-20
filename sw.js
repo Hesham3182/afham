@@ -1,5 +1,5 @@
 /* افهم — service worker: يفتح التطبيق من الكاش ويفتح المكتبة أوفلاين */
-const V = 'afham-v3';
+const V = 'afham-v4';
 const ASSETS = [
   './', 'index.html', 'manifest.webmanifest',
   'pdf.min.js', 'pdf.worker.min.js',
